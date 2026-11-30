@@ -1,0 +1,74 @@
+use std::time::{Duration, Instant};
+
+/// Advent of code 2026 runner
+#[derive(argh::FromArgs)]
+struct Args {
+    /// the day to run, runs all days if omitted
+    #[argh(option)]
+    day: Option<usize>,
+}
+
+struct Example;
+
+impl Aoc for Example {
+    fn run(&self) -> (String, String) {
+        ("0".to_string(), "0".to_string())
+    }
+}
+
+fn main() {
+    let days: [&dyn Aoc; 1] = [&Example];
+
+    let args: Args = argh::from_env();
+
+    match args.day {
+        None => {
+            let total_elapsed: Duration = days
+                .into_iter()
+                .enumerate()
+                .map(|(i, aoc)| {
+                    let timed = run_with_timing(aoc);
+                    println!("day {:2}: {timed}", i + 1);
+                    timed.elapsed
+                })
+                .sum();
+            println!("total elapsed time: {} us", total_elapsed.as_micros());
+        }
+        Some(day) => {
+            let aoc = days.get(day - 1).expect("invalid day");
+            let timed = run_with_timing(*aoc);
+            println!("{timed}");
+        }
+    }
+}
+
+trait Aoc {
+    /// Run the problem, returning the part1 and part2 answers as Strings
+    fn run(&self) -> (String, String);
+}
+
+struct TimedSolution {
+    elapsed: Duration,
+    pt1: String,
+    pt2: String,
+}
+
+impl std::fmt::Display for TimedSolution {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "pt1 = {:20} pt2 = {:20} elapsed = {} us",
+            self.pt1,
+            self.pt2,
+            self.elapsed.as_micros()
+        )
+    }
+}
+
+fn run_with_timing(aoc: &dyn Aoc) -> TimedSolution {
+    let start = Instant::now();
+    let (pt1, pt2) = aoc.run();
+    let elapsed = Instant::now() - start;
+
+    TimedSolution { elapsed, pt1, pt2 }
+}
