@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+mod day01;
+
 /// Advent of code 2026 runner
 #[derive(argh::FromArgs)]
 struct Args {
@@ -8,16 +10,8 @@ struct Args {
     day: Option<usize>,
 }
 
-struct Example;
-
-impl Aoc for Example {
-    fn run(&self) -> (String, String) {
-        ("0".to_string(), "0".to_string())
-    }
-}
-
 fn main() {
-    let days: [&dyn Aoc; 1] = [&Example];
+    let days: [&dyn Aoc; 1] = [&day01::Day01];
 
     let args: Args = argh::from_env();
 
