@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 mod day01;
 mod day02;
 mod day03;
+mod day04;
 
 /// Advent of code 2026 runner
 #[derive(argh::FromArgs)]
@@ -13,7 +14,7 @@ struct Args {
 }
 
 fn main() {
-    let days: [&dyn Aoc; 3] = [&day01::Day01, &day02::Day02, &day03::Day03];
+    let days: [&dyn Aoc; 4] = [&day01::Day01, &day02::Day02, &day03::Day03, &day04::Day04];
 
     let args: Args = argh::from_env();
 
