@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, fmt::Display};
+use std::fmt::Display;
 
 use crate::Aoc;
 
@@ -15,26 +15,15 @@ impl Aoc for Day09 {
 
 fn run_on_input(input: &str) -> (usize, usize) {
     let mut rows = Vec::new();
-    let mut damaged = BTreeSet::new();
     let mut width = None;
 
-    for (y, line) in input.trim().lines().enumerate() {
+    for line in input.trim().lines() {
         match width {
             None => width = Some(line.len()),
             Some(l) => assert_eq!(l, line.len()),
         }
 
-        let row: Vec<_> = line
-            .chars()
-            .enumerate()
-            .map(|(x, c)| {
-                let t = Trace::try_from(c).unwrap();
-                if matches!(t, Trace::Damaged) {
-                    damaged.insert((x as isize, y as isize));
-                }
-                t
-            })
-            .collect();
+        let row: Vec<_> = line.chars().map(|c| Trace::try_from(c).unwrap()).collect();
         rows.push(row);
     }
 
@@ -44,58 +33,26 @@ fn run_on_input(input: &str) -> (usize, usize) {
         rows,
     };
 
-    loop {
-        let mut any_resolved = false;
-        let new_damaged = damaged
-            .into_iter()
-            .filter_map(|(x, y)| {
-                let mut possible_values = Trace::all_undamaged();
-                possible_values.retain(|v| {
-                    use Direction::*;
-                    // right
-                    let r = grid.get(x + 1, y);
-                    if !v.valid_neighbor(r, Right) {
-                        return false;
-                    }
-                    // down
-                    let d = grid.get(x, y + 1);
-                    if !v.valid_neighbor(d, Down) {
-                        return false;
-                    }
-                    // left
-                    let l = grid.get(x - 1, y);
-                    if !v.valid_neighbor(l, Left) {
-                        return false;
-                    }
-                    // up
-                    let u = grid.get(x, y - 1);
-                    if !v.valid_neighbor(u, Up) {
-                        return false;
-                    }
-                    true
-                });
-
-                assert!(
-                    !possible_values.is_empty(),
-                    "there is no solution for position ({x},{y})"
-                );
-
-                if possible_values.len() == 1 {
-                    *grid.get_mut(x, y).unwrap() = possible_values[0];
-                    any_resolved = true;
-                    None
-                } else {
+    // Initial list of damaged cells, so we don't have to scan the whole grid every time
+    let mut damaged: Vec<_> = grid
+        .rows
+        .iter()
+        .enumerate()
+        .flat_map(|(y, row)| {
+            row.iter().enumerate().filter_map(move |(x, t)| {
+                if matches!(t, Trace::Damaged) {
+                    let (x, y) = (x as isize, y as isize);
                     Some((x, y))
+                } else {
+                    None
                 }
             })
-            .collect();
+        })
+        .collect();
 
-        if any_resolved {
-            damaged = new_damaged;
-        } else {
-            break;
-        }
-    }
+    // Part 1: loop until there are no more 'certain' traces we can place
+    damaged = fill_cells(&mut grid, damaged, false).expect("pt1 has a solution");
+    let _ = damaged;
 
     let pt1 = grid
         .rows
@@ -108,7 +65,46 @@ fn run_on_input(input: &str) -> (usize, usize) {
         })
         .sum();
 
+    // Part 2: if there are no positions left with only one possibility, find the position with the
+    // fewest possibilities, guess, and keep trying until we find a solution that works.
+
     (pt1, 0)
+}
+
+fn fill_cells(
+    grid: &mut Grid,
+    mut damaged_cells: Vec<(isize, isize)>,
+    recurse: bool,
+) -> Option<Vec<(isize, isize)>> {
+    loop {
+        let count_to_fill = damaged_cells.len();
+        let mut new_damaged_cells = Vec::new();
+
+        for (x, y) in damaged_cells {
+            let p = grid.possible_values(x, y);
+
+            // There are no solutions, we can't fill in this cell
+            if p.is_empty() {
+                return None;
+            }
+
+            if p.len() == 1 {
+                *grid.get_mut(x, y).unwrap() = p[0];
+            } else {
+                new_damaged_cells.push((x, y));
+            }
+        }
+
+        let new_count_to_fill = new_damaged_cells.len();
+        damaged_cells = new_damaged_cells;
+
+        if count_to_fill == new_count_to_fill {
+            // We didn't fill any cell in this round
+            break;
+        }
+    }
+
+    Some(damaged_cells)
 }
 
 fn position_multiplier(x: usize, y: usize) -> usize {
@@ -138,6 +134,35 @@ impl Grid {
         }
 
         Some(&mut self.rows[y as usize][x as usize])
+    }
+
+    fn possible_values(&self, x: isize, y: isize) -> heapless::Vec<Trace, 7> {
+        let mut possible_values = Trace::all_undamaged();
+        possible_values.retain(|v| {
+            use Direction::*;
+            // right
+            let r = self.get(x + 1, y);
+            if !v.valid_neighbor(r, Right) {
+                return false;
+            }
+            // down
+            let d = self.get(x, y + 1);
+            if !v.valid_neighbor(d, Down) {
+                return false;
+            }
+            // left
+            let l = self.get(x - 1, y);
+            if !v.valid_neighbor(l, Left) {
+                return false;
+            }
+            // up
+            let u = self.get(x, y - 1);
+            if !v.valid_neighbor(u, Up) {
+                return false;
+            }
+            true
+        });
+        possible_values
     }
 }
 
