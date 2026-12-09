@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::{collections::BTreeSet, fmt::Display};
 
 use crate::Aoc;
 
@@ -16,6 +16,7 @@ impl Aoc for Day09 {
 fn run_on_input(input: &str) -> (usize, usize) {
     let mut rows = Vec::new();
     let mut width = None;
+    let mut obstruction_count = 0;
 
     for line in input.trim().lines() {
         match width {
@@ -23,18 +24,28 @@ fn run_on_input(input: &str) -> (usize, usize) {
             Some(l) => assert_eq!(l, line.len()),
         }
 
-        let row: Vec<_> = line.chars().map(|c| Trace::try_from(c).unwrap()).collect();
+        let row: Vec<_> = line
+            .chars()
+            .map(|c| {
+                let t = Trace::try_from(c).unwrap();
+                if matches!(t, Trace::Obstruction) {
+                    obstruction_count += 1;
+                }
+                t
+            })
+            .collect();
         rows.push(row);
     }
 
     let mut grid = Grid {
         width: width.unwrap() as isize,
         height: rows.len() as isize,
+        obstruction_count,
         rows,
     };
 
     // Initial list of damaged cells, so we don't have to scan the whole grid every time
-    let mut damaged: Vec<_> = grid
+    let damaged: Vec<_> = grid
         .rows
         .iter()
         .enumerate()
@@ -51,33 +62,113 @@ fn run_on_input(input: &str) -> (usize, usize) {
         .collect();
 
     // Part 1: loop until there are no more 'certain' traces we can place
-    damaged = fill_cells(&mut grid, damaged, false).expect("pt1 has a solution");
-    let _ = damaged;
+    fill_cells(&mut grid, damaged).expect("pt1 has a solution");
 
-    let pt1 = grid
+    let pt1 = grid.print_time();
+
+    // Part 2: all points need to be linked in a single giant loop
+    let mut visited = BTreeSet::new();
+    let (x, y) = grid
         .rows
         .iter()
         .enumerate()
         .flat_map(|(y, row)| {
             row.iter()
                 .enumerate()
-                .map(move |(x, trace)| position_multiplier(x, y) * trace.base_print_time())
+                .filter_map(move |(x, trace)| match trace {
+                    Trace::Obstruction | Trace::Damaged => None,
+                    _ => Some((x, y)),
+                })
         })
-        .sum();
+        .next()
+        .unwrap();
+    let x = x as isize;
+    let y = y as isize;
+    let initial_direction = grid
+        .get(x, y)
+        .possible_connections()
+        .first()
+        .expect("there is a direction we can go")
+        .opposite();
+    find_path(&mut grid, &mut visited, (x, y), initial_direction).expect("pt2 has a solution");
 
-    // Part 2: if there are no positions left with only one possibility, find the position with the
-    // fewest possibilities, guess, and keep trying until we find a solution that works.
+    // TODO: after pt1, label each point with the connected group it belongs to. If we have more
+    // than one group remaining, and placing a trace in some position would force a join with a
+    // member of the same group, this is not allowed (can detect loops without traversing the whole
+    // thing)
 
-    (pt1, 0)
+    let pt2 = grid.print_time();
+
+    (pt1, pt2)
+}
+
+struct Complete;
+
+fn find_path(
+    grid: &mut Grid,
+    visited: &mut BTreeSet<(isize, isize)>,
+    start_from: (isize, isize),
+    incoming_direction: Direction,
+) -> Option<Complete> {
+    let (x, y) = start_from;
+
+    // If we reach a point we've already visited, there are two possibilities:
+    // 1. We visited all points, and we're done
+    // 2. We haven't visited all points, this path doesn't work
+    if !visited.insert((x, y)) {
+        return if visited.len() == grid.target_visit_count() {
+            Some(Complete)
+        } else {
+            None
+        };
+    }
+
+    let trace = grid.get(x, y);
+    if matches!(trace, Trace::Damaged) {
+        // We need to place something here before continuing
+        for possibility in grid.possible_values(x, y) {
+            *grid.get_mut(x, y).unwrap() = possibility;
+
+            let dir = possibility
+                .outgoing_direction(incoming_direction)
+                .expect("invalid move from previous step");
+
+            match find_path(grid, visited, dir.move_one(x, y), dir) {
+                Some(Complete) => return Some(Complete),
+                None => {
+                    // backtrack
+                    *grid.get_mut(x, y).unwrap() = Trace::Damaged;
+                }
+            }
+        }
+
+        // If none of the possibilities above got us anywhere useful, backtrack one more
+        visited.remove(&(x, y));
+        return None;
+    }
+
+    // No decision to make here, just follow the path
+    let dir = trace
+        .outgoing_direction(incoming_direction)
+        .expect("invalid move from previous step");
+
+    match find_path(grid, visited, dir.move_one(x, y), dir) {
+        Some(Complete) => return Some(Complete),
+        None => {
+            // backtrack
+            visited.remove(&(x, y));
+        }
+    }
+
+    None
 }
 
 fn fill_cells(
     grid: &mut Grid,
     mut damaged_cells: Vec<(isize, isize)>,
-    recurse: bool,
 ) -> Option<Vec<(isize, isize)>> {
     loop {
-        let count_to_fill = damaged_cells.len();
+        let mut any_cell_filled = false;
         let mut new_damaged_cells = Vec::new();
 
         for (x, y) in damaged_cells {
@@ -90,30 +181,29 @@ fn fill_cells(
 
             if p.len() == 1 {
                 *grid.get_mut(x, y).unwrap() = p[0];
+                any_cell_filled = true;
             } else {
                 new_damaged_cells.push((x, y));
             }
         }
 
-        let new_count_to_fill = new_damaged_cells.len();
         damaged_cells = new_damaged_cells;
 
-        if count_to_fill == new_count_to_fill {
-            // We didn't fill any cell in this round
-            break;
+        if !any_cell_filled {
+            return Some(damaged_cells);
         }
     }
-
-    Some(damaged_cells)
 }
 
 fn position_multiplier(x: usize, y: usize) -> usize {
     1 + y + 1000 * x
 }
 
+#[derive(Clone)]
 struct Grid {
     width: isize,
     height: isize,
+    obstruction_count: usize,
     rows: Vec<Vec<Trace>>,
 }
 
@@ -164,6 +254,22 @@ impl Grid {
         });
         possible_values
     }
+
+    fn print_time(&self) -> usize {
+        self.rows
+            .iter()
+            .enumerate()
+            .flat_map(|(y, row)| {
+                row.iter()
+                    .enumerate()
+                    .map(move |(x, trace)| position_multiplier(x, y) * trace.base_print_time())
+            })
+            .sum()
+    }
+
+    fn target_visit_count(&self) -> usize {
+        self.width as usize * self.height as usize - self.obstruction_count
+    }
 }
 
 impl Display for Grid {
@@ -207,6 +313,15 @@ impl Direction {
             Right => Left,
             Down => Up,
             Left => Right,
+        }
+    }
+
+    fn move_one(self, x: isize, y: isize) -> (isize, isize) {
+        match self {
+            Direction::Up => (x, y - 1),
+            Direction::Right => (x + 1, y),
+            Direction::Down => (x, y + 1),
+            Direction::Left => (x - 1, y),
         }
     }
 }
@@ -260,6 +375,22 @@ impl Trace {
             Trace::TopRight => 7,
             Trace::BottomLeft => 11,
             Trace::BottomRight => 13,
+        }
+    }
+
+    fn outgoing_direction(self, incoming_direction: Direction) -> Option<Direction> {
+        match (self, incoming_direction) {
+            (Trace::Vertical, d) => Some(d),
+            (Trace::Horizontal, d) => Some(d),
+            (Trace::TopLeft, Direction::Up) => Some(Direction::Right),
+            (Trace::TopLeft, Direction::Left) => Some(Direction::Down),
+            (Trace::TopRight, Direction::Up) => Some(Direction::Left),
+            (Trace::TopRight, Direction::Right) => Some(Direction::Down),
+            (Trace::BottomLeft, Direction::Down) => Some(Direction::Right),
+            (Trace::BottomLeft, Direction::Left) => Some(Direction::Up),
+            (Trace::BottomRight, Direction::Right) => Some(Direction::Up),
+            (Trace::BottomRight, Direction::Down) => Some(Direction::Left),
+            _ => None,
         }
     }
 }
