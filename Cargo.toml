@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 argh = { version = "0.1.19", default-features = false, features = ["help"] }
+heapless = "0.9.4"
 itertools = "0.15.0"
 
 [profile.release]
