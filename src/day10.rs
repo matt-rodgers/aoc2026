@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, fmt::Display, str::FromStr};
 
 use crate::Aoc;
 
-const INPUT: &str = include_str!("../inputs/10.in");
+const INPUT: &str = include_str!("../inputs/10.ex");
 
 pub struct Day10;
 
@@ -14,16 +14,16 @@ impl Aoc for Day10 {
 }
 
 fn run_on_input(input: &str) -> (usize, usize) {
-    let pt1 = input
+    let (pt1, pt2) = input
         .trim()
         .split("\n\n")
         .map(|group| {
             let grid: Grid = group.parse().unwrap();
-            grid.shortest_path()
+            (grid.shortest_path_pt1(), grid.shortest_path_pt2())
         })
-        .product();
+        .fold((1, 1), |acc, val| (acc.0 * val.0, acc.1 * val.1));
 
-    (pt1, 0)
+    (pt1, pt2)
 }
 
 struct Grid {
@@ -32,7 +32,7 @@ struct Grid {
 }
 
 impl Grid {
-    fn shortest_path(&self) -> usize {
+    fn shortest_path_pt1(&self) -> usize {
         // By inspecting the input, it's apparent that there is only one shelter reachable by each
         // robot, and it's not possible for any robot to reach another robot. So let's ignore this
         // possibility to keep things simple for now.
@@ -95,6 +95,86 @@ impl Grid {
         moves.retain(|(x, y)| self.rows[*y][*x] != b'#' && !visited.contains(&(*x, *y)));
         moves
     }
+
+    fn shortest_path_pt2(&self) -> usize {
+        // For part 2, we must move all robots at once. This needs a couple of changes:
+        // - A move is valid if *any* robot moves somewhere, even if others are blocked
+        // - A visited position includes positions of *all* robots - ie. a solution may include
+        //   moves where all robots are in locations they have previously visited, provided that
+        //   the layout of all robots together is unique and has not been seen before
+        // - The end condition is *all* robots are on a 'S' cell at once.
+        let mut visited: BTreeSet<BTreeSet<(usize, usize)>> = BTreeSet::new();
+        let current_positions = self.robots.iter().cloned().collect();
+        self.shortest_path_pt2_recurse(current_positions, &mut visited)
+            .expect("there is a pt2 solution")
+    }
+
+    fn shortest_path_pt2_recurse(
+        &self,
+        current_positions: BTreeSet<(usize, usize)>,
+        visited: &mut BTreeSet<BTreeSet<(usize, usize)>>,
+    ) -> Option<usize> {
+        // recursion end condition: all robots are on 'S' cell
+        if current_positions
+            .iter()
+            .all(|(x, y)| self.rows[*y][*x] == b'S')
+        {
+            return Some(visited.len());
+        }
+
+        visited.insert(current_positions.clone());
+
+        let mut lowest_cost = None;
+        use Dir::*;
+        for dir in [Up, Right, Down, Left] {
+            let next = self.move_all_robots(current_positions.clone(), dir);
+            println!("next positions: {next:?}");
+            if !visited.contains(&next) {
+                // This is a valid move
+                let mut v = visited.clone();
+                if let Some(cost) = self.shortest_path_pt2_recurse(next, &mut v) {
+                    match lowest_cost {
+                        Some(c) if c < cost => {}
+                        _ => lowest_cost = Some(cost),
+                    }
+                }
+            }
+        }
+
+        lowest_cost
+    }
+
+    fn move_all_robots(
+        &self,
+        current_positions: BTreeSet<(usize, usize)>,
+        dir: Dir,
+    ) -> BTreeSet<(usize, usize)> {
+        current_positions
+            .into_iter()
+            .map(|(x, y)| {
+                use Dir::*;
+                let (xn, yn) = match dir {
+                    Up => (x, y - 1),
+                    Right => (x + 1, y),
+                    Down => (x, y + 1),
+                    Left => (x - 1, y),
+                };
+                if self.rows[yn][xn] == b'#' {
+                    (x, y)
+                } else {
+                    (xn, yn)
+                }
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Dir {
+    Up,
+    Right,
+    Down,
+    Left,
 }
 
 // The cells that are adjacent to this one
@@ -144,6 +224,6 @@ mod tests {
     fn test_example() {
         let (pt1, pt2) = run_on_input(EXAMPLE_INPUT);
         assert_eq!(48384, pt1);
-        assert_eq!(0, pt2);
+        assert_eq!(11424, pt2);
     }
 }
