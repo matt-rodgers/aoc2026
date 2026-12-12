@@ -11,6 +11,7 @@ mod day08;
 mod day09;
 mod day10;
 mod day11;
+mod day12;
 
 /// Advent of code 2026 runner
 #[derive(argh::FromArgs)]
@@ -21,7 +22,7 @@ struct Args {
 }
 
 fn main() {
-    let days: [&dyn Aoc; 11] = [
+    let days: [&dyn Aoc; 12] = [
         &day01::Day01,
         &day02::Day02,
         &day03::Day03,
@@ -33,6 +34,7 @@ fn main() {
         &day09::Day09,
         &day10::Day10,
         &day11::Day11,
+        &day12::Day12,
     ];
 
     let args: Args = argh::from_env();
