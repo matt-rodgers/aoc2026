@@ -21,7 +21,9 @@ fn run_on_input(input: &str) -> (usize, usize) {
         .split("\n\n")
         .map(|group| {
             let grid: Grid = group.parse().unwrap();
-            (grid.solve_pt1(), grid.solve_pt2())
+            let (pt1, costs) = grid.solve_pt1();
+            let pt2 = grid.solve_pt2(costs);
+            (pt1, pt2)
         })
         .fold((1, 1), |acc, val| (acc.0 * val.0, acc.1 * val.1));
 
@@ -60,42 +62,62 @@ impl Ord for PositionCtx {
     }
 }
 
-/// a heuristic for distance from the goal (manhattan distance ignoring obstacles)
-fn heuristic(curr: (usize, usize), goal: (usize, usize)) -> usize {
-    let dx = if curr.0 > goal.0 {
-        curr.0 - goal.0
-    } else {
-        goal.0 - curr.0
-    };
-
-    let dy = if curr.1 > goal.1 {
-        curr.1 - goal.1
-    } else {
-        goal.1 - curr.1
-    };
-
-    dx + dy
+/// Deliberately don't provide a useful pt1 heuristic - this forces us to visit every possible cell,
+/// populating the map with which we can lookup the distance from the target during pt2.
+fn heuristic(_curr: (usize, usize), _goal: (usize, usize)) -> usize {
+    0
 }
 
-fn heuristic_pt2(iter: impl Iterator<Item = ((usize, usize), (usize, usize))>) -> usize {
-    iter.map(|(curr, goal)| heuristic(curr, goal))
+fn heuristic_pt2<'a>(
+    items: impl Iterator<
+        Item = (
+            (&'a (usize, usize), &'a (usize, usize)),
+            &'a BTreeMap<(usize, usize), usize>,
+        ),
+    >,
+) -> usize {
+    items
+        .map(|((curr, goal), lookup)| {
+            lookup
+                .get(&curr)
+                .copied()
+                // fall back on manhattan distance if we haven't visited the cell in pt1
+                .unwrap_or_else(|| curr.0.abs_diff(goal.0) + curr.1.abs_diff(goal.1))
+        })
         .max()
-        .expect("must provide at least one (curr, goal) pair")
+        .expect("at least one item")
 }
 
 impl Grid {
-    fn solve_pt1(&self) -> usize {
-        self.robots
+    fn solve_pt1(&self) -> (usize, Vec<BTreeMap<(usize, usize), usize>>) {
+        let mut v = Vec::new();
+        let solution = self
+            .robots
             .iter()
             .zip(self.shelters.iter())
             .map(|(start, end)| {
-                self.a_star_pt1_single(*start, *end)
-                    .expect("there is a pt1 solution")
+                let (solution, mut visited) = self
+                    .a_star_pt1_single(*start, *end)
+                    .expect("there is a pt1 solution");
+
+                // We have a map of position -> cost (from start), but we want to reverse this to
+                // get distance from the end.
+                for cost in visited.values_mut() {
+                    *cost = solution - *cost;
+                }
+                v.push(visited);
+
+                solution
             })
-            .sum()
+            .sum();
+        (solution, v)
     }
 
-    fn a_star_pt1_single(&self, start: (usize, usize), end: (usize, usize)) -> Option<usize> {
+    fn a_star_pt1_single(
+        &self,
+        start: (usize, usize),
+        end: (usize, usize),
+    ) -> Option<(usize, BTreeMap<(usize, usize), usize>)> {
         // Inspiration: see
         // <https://theory.stanford.edu/~amitp/GameProgramming/ImplementationNotes.html>
         let mut open: PriorityQueue<(usize, usize), Reverse<PositionCtx>> = PriorityQueue::new();
@@ -111,7 +133,7 @@ impl Grid {
 
         while let Some((location, Reverse(PositionCtx { cost, .. }))) = open.pop() {
             if location == end {
-                return Some(cost);
+                return Some((cost, closed));
             }
 
             closed.insert(location, cost);
@@ -156,7 +178,7 @@ impl Grid {
         moves
     }
 
-    fn solve_pt2(&self) -> usize {
+    fn solve_pt2(&self, visited: Vec<BTreeMap<(usize, usize), usize>>) -> usize {
         // A* again, but this time the position is the set of all robot positions, and the heuristic
         // is the distance of the furthest robot from the goal
         let start = self.robots.clone();
@@ -164,7 +186,7 @@ impl Grid {
 
         let mut open: PriorityQueue<Vec<(usize, usize)>, Reverse<PositionCtx>> =
             PriorityQueue::new();
-        let h = heuristic_pt2(start.iter().copied().zip(end.iter().copied()));
+        let h = heuristic_pt2(start.iter().zip(end.iter()).zip(visited.iter()));
         open.push(
             start,
             Reverse(PositionCtx {
@@ -198,7 +220,7 @@ impl Grid {
                 }
 
                 if !open.contains(&neighbor) && !closed.contains_key(&neighbor) {
-                    let h = heuristic_pt2(neighbor.iter().copied().zip(end.iter().copied()));
+                    let h = heuristic_pt2(neighbor.iter().zip(end.iter()).zip(visited.iter()));
                     open.push(
                         neighbor,
                         Reverse(PositionCtx {
