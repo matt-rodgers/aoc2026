@@ -1,8 +1,10 @@
-use std::{collections::BTreeSet, fmt::Display, str::FromStr};
+use std::{cmp::Reverse, collections::BTreeMap, fmt::Display, str::FromStr};
+
+use priority_queue::PriorityQueue;
 
 use crate::Aoc;
 
-const INPUT: &str = include_str!("../inputs/10.ex");
+const INPUT: &str = include_str!("../inputs/10.in");
 
 pub struct Day10;
 
@@ -19,7 +21,7 @@ fn run_on_input(input: &str) -> (usize, usize) {
         .split("\n\n")
         .map(|group| {
             let grid: Grid = group.parse().unwrap();
-            (grid.shortest_path_pt1(), grid.shortest_path_pt2())
+            (grid.solve_pt1(), grid.solve_pt2())
         })
         .fold((1, 1), |acc, val| (acc.0 * val.0, acc.1 * val.1));
 
@@ -28,144 +30,216 @@ fn run_on_input(input: &str) -> (usize, usize) {
 
 struct Grid {
     robots: Vec<(usize, usize)>,
+    shelters: Vec<(usize, usize)>,
     rows: Vec<Vec<u8>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PositionCtx {
+    /// Cost to get here
+    cost: usize,
+    /// Heuristic for distance to the goal
+    heuristic: usize,
+}
+
+impl PositionCtx {
+    fn rank(&self) -> usize {
+        self.cost + self.heuristic
+    }
+}
+
+impl PartialOrd for PositionCtx {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PositionCtx {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.rank().cmp(&other.rank())
+    }
+}
+
+/// a heuristic for distance from the goal (manhattan distance ignoring obstacles)
+fn heuristic(curr: (usize, usize), goal: (usize, usize)) -> usize {
+    let dx = if curr.0 > goal.0 {
+        curr.0 - goal.0
+    } else {
+        goal.0 - curr.0
+    };
+
+    let dy = if curr.1 > goal.1 {
+        curr.1 - goal.1
+    } else {
+        goal.1 - curr.1
+    };
+
+    dx + dy
+}
+
+fn heuristic_pt2(iter: impl Iterator<Item = ((usize, usize), (usize, usize))>) -> usize {
+    iter.map(|(curr, goal)| heuristic(curr, goal))
+        .max()
+        .expect("must provide at least one (curr, goal) pair")
+}
+
 impl Grid {
-    fn shortest_path_pt1(&self) -> usize {
-        // By inspecting the input, it's apparent that there is only one shelter reachable by each
-        // robot, and it's not possible for any robot to reach another robot. So let's ignore this
-        // possibility to keep things simple for now.
+    fn solve_pt1(&self) -> usize {
         self.robots
             .iter()
-            .map(|pos| {
-                self.shortest_path_single(*pos)
-                    .expect("there is a solution")
+            .zip(self.shelters.iter())
+            .map(|(start, end)| {
+                self.a_star_pt1_single(*start, *end)
+                    .expect("there is a pt1 solution")
             })
             .sum()
     }
 
-    fn shortest_path_single(&self, start: (usize, usize)) -> Option<usize> {
-        let mut visited = BTreeSet::from([start]);
-        self.shortest_path_single_recurse(start, &mut visited)
-    }
+    fn a_star_pt1_single(&self, start: (usize, usize), end: (usize, usize)) -> Option<usize> {
+        // Inspiration: see
+        // <https://theory.stanford.edu/~amitp/GameProgramming/ImplementationNotes.html>
+        let mut open: PriorityQueue<(usize, usize), Reverse<PositionCtx>> = PriorityQueue::new();
+        open.push(
+            start,
+            Reverse(PositionCtx {
+                cost: 0,
+                heuristic: heuristic(start, end),
+            }),
+        );
 
-    fn shortest_path_single_recurse(
-        &self,
-        pos: (usize, usize),
-        visited: &mut BTreeSet<(usize, usize)>,
-    ) -> Option<usize> {
-        // recursion end condition: we hit a 'S' cell
-        let (x, y) = pos;
-        if self.rows[y][x] == b'S' {
-            return Some(visited.len());
-        }
+        let mut closed: BTreeMap<(usize, usize), usize> = BTreeMap::new();
 
-        visited.insert(pos);
+        while let Some((location, Reverse(PositionCtx { cost, .. }))) = open.pop() {
+            if location == end {
+                return Some(cost);
+            }
 
-        let mut lowest_cost = None;
-        let moves = self.valid_moves(pos, visited);
-        if moves.len() == 1 {
-            // No need to make a copy of visited if there is only one move
-            return self.shortest_path_single_recurse(moves[0], visited);
-        }
+            closed.insert(location, cost);
 
-        // Otherwise we (potentially) have choices to make
-        for m in moves {
-            let mut v = visited.clone();
-            if let Some(cost) = self.shortest_path_single_recurse(m, &mut v) {
-                match lowest_cost {
-                    Some(c) if c < cost => {}
-                    _ => lowest_cost = Some(cost),
+            for neighbor in self.valid_moves(location) {
+                let new_cost = cost + 1;
+
+                if let Some(Reverse(PositionCtx { cost, .. })) = open.get_priority(&neighbor)
+                    && new_cost < *cost
+                {
+                    // New path to this location is better, and will be added to open later
+                    open.remove(&neighbor);
+                }
+
+                if let Some(cost) = closed.get(&neighbor)
+                    && new_cost < *cost
+                {
+                    // New path to this location is better, and will be added to closed later
+                    closed.remove(&neighbor);
+                }
+
+                if !open.contains(&neighbor) && !closed.contains_key(&neighbor) {
+                    open.push(
+                        neighbor,
+                        Reverse(PositionCtx {
+                            cost: new_cost,
+                            heuristic: heuristic(neighbor, end),
+                        }),
+                    );
                 }
             }
         }
 
-        // If there were no valid moves, this is still None
-        lowest_cost
+        // If we reached the goal, we would have returned by now
+        None
     }
 
-    // the moves that are valid from the current position
-    fn valid_moves(
-        &self,
-        pos: (usize, usize),
-        visited: &BTreeSet<(usize, usize)>,
-    ) -> heapless::Vec<(usize, usize), 4> {
+    // the moves that are valid from the current position for a single robot
+    fn valid_moves(&self, pos: (usize, usize)) -> heapless::Vec<(usize, usize), 4> {
         let mut moves = heapless::Vec::from(adjacent(pos));
-        moves.retain(|(x, y)| self.rows[*y][*x] != b'#' && !visited.contains(&(*x, *y)));
+        moves.retain(|(x, y)| self.rows[*y][*x] != b'#');
         moves
     }
 
-    fn shortest_path_pt2(&self) -> usize {
-        // For part 2, we must move all robots at once. This needs a couple of changes:
-        // - A move is valid if *any* robot moves somewhere, even if others are blocked
-        // - A visited position includes positions of *all* robots - ie. a solution may include
-        //   moves where all robots are in locations they have previously visited, provided that
-        //   the layout of all robots together is unique and has not been seen before
-        // - The end condition is *all* robots are on a 'S' cell at once.
-        let mut visited: BTreeSet<BTreeSet<(usize, usize)>> = BTreeSet::new();
-        let current_positions = self.robots.iter().cloned().collect();
-        self.shortest_path_pt2_recurse(current_positions, &mut visited)
-            .expect("there is a pt2 solution")
-    }
+    fn solve_pt2(&self) -> usize {
+        // A* again, but this time the position is the set of all robot positions, and the heuristic
+        // is the distance of the furthest robot from the goal
+        let start = self.robots.clone();
+        let end = &self.shelters;
 
-    fn shortest_path_pt2_recurse(
-        &self,
-        current_positions: BTreeSet<(usize, usize)>,
-        visited: &mut BTreeSet<BTreeSet<(usize, usize)>>,
-    ) -> Option<usize> {
-        // recursion end condition: all robots are on 'S' cell
-        if current_positions
-            .iter()
-            .all(|(x, y)| self.rows[*y][*x] == b'S')
-        {
-            return Some(visited.len());
-        }
+        let mut open: PriorityQueue<Vec<(usize, usize)>, Reverse<PositionCtx>> =
+            PriorityQueue::new();
+        let h = heuristic_pt2(start.iter().copied().zip(end.iter().copied()));
+        open.push(
+            start,
+            Reverse(PositionCtx {
+                cost: 0,
+                heuristic: h,
+            }),
+        );
 
-        visited.insert(current_positions.clone());
+        let mut closed: BTreeMap<Vec<(usize, usize)>, usize> = BTreeMap::new();
 
-        let mut lowest_cost = None;
-        use Dir::*;
-        for dir in [Up, Right, Down, Left] {
-            let next = self.move_all_robots(current_positions.clone(), dir);
-            println!("next positions: {next:?}");
-            if !visited.contains(&next) {
-                // This is a valid move
-                let mut v = visited.clone();
-                if let Some(cost) = self.shortest_path_pt2_recurse(next, &mut v) {
-                    match lowest_cost {
-                        Some(c) if c < cost => {}
-                        _ => lowest_cost = Some(cost),
-                    }
+        while let Some((location, Reverse(PositionCtx { cost, .. }))) = open.pop() {
+            if &location == end {
+                return cost;
+            }
+
+            closed.insert(location.clone(), cost);
+
+            for neighbor in self.valid_moves_pt2(location) {
+                let new_cost = cost + 1;
+
+                if let Some(Reverse(PositionCtx { cost, .. })) = open.get_priority(&neighbor)
+                    && new_cost < *cost
+                {
+                    open.remove(&neighbor);
+                }
+
+                if let Some(cost) = closed.get(&neighbor)
+                    && new_cost < *cost
+                {
+                    closed.remove(&neighbor);
+                }
+
+                if !open.contains(&neighbor) && !closed.contains_key(&neighbor) {
+                    let h = heuristic_pt2(neighbor.iter().copied().zip(end.iter().copied()));
+                    open.push(
+                        neighbor,
+                        Reverse(PositionCtx {
+                            cost: new_cost,
+                            heuristic: h,
+                        }),
+                    );
                 }
             }
         }
 
-        lowest_cost
+        panic!("no pt2 solution")
     }
 
-    fn move_all_robots(
-        &self,
-        current_positions: BTreeSet<(usize, usize)>,
-        dir: Dir,
-    ) -> BTreeSet<(usize, usize)> {
-        current_positions
-            .into_iter()
-            .map(|(x, y)| {
-                use Dir::*;
-                let (xn, yn) = match dir {
-                    Up => (x, y - 1),
-                    Right => (x + 1, y),
-                    Down => (x, y + 1),
-                    Left => (x - 1, y),
-                };
-                if self.rows[yn][xn] == b'#' {
-                    (x, y)
-                } else {
-                    (xn, yn)
-                }
-            })
-            .collect()
+    // the moves that are valid in pt2, where we give one instruction to all robots and the current
+    // position is the set of all robot positions
+    fn valid_moves_pt2(&self, pos: Vec<(usize, usize)>) -> Vec<Vec<(usize, usize)>> {
+        let mut moves = Vec::new();
+
+        use Dir::*;
+        for dir in [Up, Right, Down, Left] {
+            let new_pos = pos
+                .iter()
+                .map(|p| {
+                    let (nx, ny) = dir.move_one(*p);
+                    if self.rows[ny][nx] == b'#' {
+                        // No move if we hit an obstacle
+                        *p
+                    } else {
+                        (nx, ny)
+                    }
+                })
+                .collect();
+
+            // If no robot moved, skip this one
+            if new_pos != pos {
+                moves.push(new_pos);
+            }
+        }
+
+        moves
     }
 }
 
@@ -177,9 +251,27 @@ enum Dir {
     Left,
 }
 
+impl Dir {
+    fn move_one(self, (x, y): (usize, usize)) -> (usize, usize) {
+        use Dir::*;
+        match self {
+            Up => (x, y - 1),
+            Right => (x + 1, y),
+            Down => (x, y + 1),
+            Left => (x - 1, y),
+        }
+    }
+}
+
 // The cells that are adjacent to this one
-fn adjacent((x, y): (usize, usize)) -> [(usize, usize); 4] {
-    [(x + 1, y), (x, y - 1), (x - 1, y), (x, y + 1)]
+fn adjacent(pos: (usize, usize)) -> [(usize, usize); 4] {
+    use Dir::*;
+    [
+        Up.move_one(pos),
+        Right.move_one(pos),
+        Down.move_one(pos),
+        Left.move_one(pos),
+    ]
 }
 
 impl FromStr for Grid {
@@ -188,16 +280,34 @@ impl FromStr for Grid {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut rows = Vec::new();
         let mut robots = Vec::new();
+        let mut shelters = Vec::new();
         for (y, line) in s.trim().lines().enumerate() {
-            robots.extend(
-                line.as_bytes()
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(x, c)| if *c == b'@' { Some((x, y)) } else { None }),
-            );
+            for (x, c) in line.as_bytes().iter().enumerate() {
+                match *c {
+                    b'@' => robots.push((x, y)),
+                    b'S' => shelters.push((x, y)),
+                    _ => {}
+                }
+            }
             rows.push(line.as_bytes().into());
         }
-        Ok(Grid { robots, rows })
+
+        assert_eq!(
+            robots.len(),
+            shelters.len(),
+            "must be same number of robots as shelters"
+        );
+
+        // Sorting by x-coordinate ensures that the first robot has to go to the first shelter, and
+        // so on.
+        robots.sort_unstable_by_key(|(x, _y)| *x);
+        shelters.sort_unstable_by_key(|(x, _y)| *x);
+
+        Ok(Grid {
+            robots,
+            shelters,
+            rows,
+        })
     }
 }
 
