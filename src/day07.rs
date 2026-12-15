@@ -115,7 +115,10 @@ fn run_on_input(input: &str, _pt2_target: Option<&str>) -> ((i64, i64), (i64, i6
     // C - D = (-91,60) -> C = (10592,13777)
     // B = (10623,13546)
     // A = (10606,13707)
-    let linear_equations = into_linear_equations(instructions);
+    let mut linear_equations = into_linear_equations(instructions);
+
+    println!("{linear_equations}");
+    linear_equations.make_row_echelon_form();
     println!("{linear_equations}");
 
     (pt1, (0, 0))
@@ -124,6 +127,67 @@ fn run_on_input(input: &str, _pt2_target: Option<&str>) -> ((i64, i64), (i64, i6
 struct LinearEquations<'a> {
     column_labels: Vec<&'a str>,
     rows: Vec<Row>,
+}
+
+impl<'a> LinearEquations<'a> {
+    /// Make the matrix into row-echelon form
+    fn make_row_echelon_form(&mut self) {
+        let mut row_idx = 0;
+        let mut col_idx = 0;
+
+        while row_idx < self.rows.len() && col_idx < self.rows[0].cells.len() {
+            col_idx = self.swap_next_row(row_idx, col_idx);
+            self.make_leading_one(row_idx, col_idx);
+            self.eliminate_nonzero_below(row_idx, col_idx);
+            row_idx += 1;
+        }
+    }
+
+    /// swap a row as needed so that row_idx contains a nonzero value in col_idx (or the first
+    /// column after col_idx that contains a nonzero value at or below row_idx if needed). Returns
+    /// the col_idx at which the nonzero value is.
+    fn swap_next_row(&mut self, row_idx: usize, mut col_idx: usize) -> usize {
+        while col_idx < self.rows.len() {
+            if let Some(ri) = self.rows[row_idx..]
+                .iter()
+                .map(|row| row.cells[col_idx])
+                .position(|n| n != Rational64::ZERO)
+                .map(|p| p + row_idx)
+            {
+                self.rows.swap(row_idx, ri);
+                break;
+            }
+
+            col_idx += 1;
+        }
+
+        col_idx
+    }
+
+    /// Make the leading element of this row equal to 1
+    fn make_leading_one(&mut self, row_idx: usize, col_idx: usize) {
+        let row = &mut self.rows[row_idx];
+        let multiplier = Rational64::ONE / row.cells[col_idx];
+        if multiplier != Rational64::ONE {
+            *row *= multiplier;
+        }
+    }
+
+    /// Eliminate any nonzero values in col_idx below row_idx
+    fn eliminate_nonzero_below(&mut self, row_idx: usize, col_idx: usize) {
+        if row_idx >= self.rows.len() {
+            return;
+        }
+
+        let (ref_row, rows_below) = self.rows[row_idx..].split_at_mut(1);
+        let ref_row = &ref_row[0];
+
+        for row in rows_below.iter_mut() {
+            if row.cells[col_idx] != Rational64::ZERO {
+                *row -= &(ref_row.clone() * row.cells[col_idx]);
+            }
+        }
+    }
 }
 
 impl<'a> Display for LinearEquations<'a> {
@@ -135,6 +199,7 @@ impl<'a> Display for LinearEquations<'a> {
     }
 }
 
+#[derive(Clone)]
 struct Row {
     cells: Vec<Rational64>,
     coords: (Rational64, Rational64),
@@ -146,6 +211,101 @@ impl Display for Row {
             write!(f, "{cell:>5},")?;
         }
         write!(f, " | ({:>5},{:>5})", self.coords.0, self.coords.1)
+    }
+}
+
+impl std::ops::Add<&Row> for Row {
+    type Output = Self;
+
+    fn add(self, rhs: &Row) -> Self::Output {
+        Row {
+            cells: self
+                .cells
+                .into_iter()
+                .zip(rhs.cells.iter())
+                .map(|(cell, other)| cell + other)
+                .collect(),
+            coords: (self.coords.0 + rhs.coords.0, self.coords.1 + rhs.coords.1),
+        }
+    }
+}
+
+impl std::ops::Add for Row {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        self + &rhs
+    }
+}
+
+impl std::ops::AddAssign<&Row> for Row {
+    fn add_assign(&mut self, rhs: &Row) {
+        for (cell, other) in self.cells.iter_mut().zip(rhs.cells.iter()) {
+            *cell += *other;
+        }
+        self.coords.0 += rhs.coords.0;
+        self.coords.1 += rhs.coords.1;
+    }
+}
+
+impl std::ops::Sub<&Row> for Row {
+    type Output = Self;
+
+    fn sub(self, rhs: &Row) -> Self::Output {
+        Row {
+            cells: self
+                .cells
+                .into_iter()
+                .zip(rhs.cells.iter())
+                .map(|(cell, other)| cell - other)
+                .collect(),
+            coords: (self.coords.0 - rhs.coords.0, self.coords.1 - rhs.coords.1),
+        }
+    }
+}
+
+impl std::ops::Sub for Row {
+    type Output = Self;
+
+    fn sub(self, rhs: Self) -> Self::Output {
+        self - &rhs
+    }
+}
+
+impl std::ops::SubAssign<&Row> for Row {
+    fn sub_assign(&mut self, rhs: &Row) {
+        for (cell, other) in self.cells.iter_mut().zip(rhs.cells.iter()) {
+            *cell -= *other;
+        }
+        self.coords.0 -= rhs.coords.0;
+        self.coords.1 -= rhs.coords.1;
+    }
+}
+
+impl std::ops::AddAssign for Row {
+    fn add_assign(&mut self, rhs: Self) {
+        *self += &rhs;
+    }
+}
+
+impl std::ops::Mul<Rational64> for Row {
+    type Output = Self;
+
+    fn mul(self, rhs: Rational64) -> Self::Output {
+        Row {
+            cells: self.cells.into_iter().map(|c| c * rhs).collect(),
+            coords: (self.coords.0 * rhs, self.coords.1 * rhs),
+        }
+    }
+}
+
+impl std::ops::MulAssign<Rational64> for Row {
+    fn mul_assign(&mut self, rhs: Rational64) {
+        for cell in self.cells.iter_mut() {
+            *cell *= rhs;
+        }
+        self.coords.0 *= rhs;
+        self.coords.1 *= rhs;
     }
 }
 
