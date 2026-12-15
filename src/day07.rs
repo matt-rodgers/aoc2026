@@ -1,4 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use num::Rational64;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Display,
+};
 
 use crate::Aoc;
 
@@ -20,37 +24,17 @@ type Instructions<'a> = BTreeMap<&'a str, Vec<Operation<'a>>>;
 
 fn run_on_input(input: &str, _pt2_target: Option<&str>) -> ((i64, i64), (i64, i64)) {
     let mut instructions = Instructions::new();
-    let mut instructions_count = 0;
-    let mut unique_variables = BTreeSet::<&str>::new();
     for line in input.trim().lines() {
         let Instruction {
             destination,
             operation,
         } = Instruction::from_str_borrowed(line);
 
-        unique_variables.insert(destination);
-        match operation {
-            Operation::AbsoluteLocation(_) => {}
-            Operation::RelativeLocation { delta: _, from } => {
-                unique_variables.insert(from);
-            }
-            Operation::EquidistantBetween { a, b } => {
-                unique_variables.insert(a);
-                unique_variables.insert(b);
-            }
-        }
-
         // note we can have duplicate instructions for any given node
         instructions.entry(destination).or_default().push(operation);
-        instructions_count += 1;
     }
 
     let pt1 = get_coords_recurse(&instructions, "SHOVEL").expect("there is a pt1 solution");
-
-    println!(
-        "there are {instructions_count} instructions, and {} unique variables",
-        unique_variables.len()
-    );
 
     // TODO: pt2 needs a big matrix and gaussian elimination
     //
@@ -109,7 +93,7 @@ fn run_on_input(input: &str, _pt2_target: Option<&str>) -> ((i64, i64), (i64, i6
     // [    0    0    1   -1    0 | (  -91,   60)][C]
     // [    0 -0.5    0    1 -0.5 | (    0,    0)][D]
     // [    0    0    0    0    1 | (10379,13888)][E]
-    // 
+    //
     // Now row itself is OK
     // Eliminate any nonzero below by adding 1/2 row 1 to row 3
     // [    1    0    0    0    0 | ( 10606,13707)][A]
@@ -117,7 +101,7 @@ fn run_on_input(input: &str, _pt2_target: Option<&str>) -> ((i64, i64), (i64, i6
     // [    0    0    1   -1    0 | (   -91,   60)][C]
     // [    0    0    0    1 -0.5 | (5311.5, 6773)][D]
     // [    0    0    0    0    1 | ( 10379,13888)][E]
-    // 
+    //
     // We are now in row echelon form, can re-arrange back to the original form and back-substitute
     // from the bottom to find each value:
     // [    1    0    0    0    0][A] = [( 10606,13707)]
@@ -125,14 +109,132 @@ fn run_on_input(input: &str, _pt2_target: Option<&str>) -> ((i64, i64), (i64, i6
     // [    0    0    1   -1    0][C] = [(   -91,   60)]
     // [    0    0    0    1 -0.5][D] = [(5311.5, 6773)]
     // [    0    0    0    0    1][E] = [( 10379,13888)]
-    // 
+    //
     // E = (10379,13888)
     // D - 0.5E = (5311.5,6773) -> D = (10501,13717)
     // C - D = (-91,60) -> C = (10592,13777)
     // B = (10623,13546)
     // A = (10606,13707)
+    let linear_equations = into_linear_equations(instructions);
+    println!("{linear_equations}");
 
     (pt1, (0, 0))
+}
+
+struct LinearEquations<'a> {
+    column_labels: Vec<&'a str>,
+    rows: Vec<Row>,
+}
+
+impl<'a> Display for LinearEquations<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for row in self.rows.iter() {
+            writeln!(f, "{row}")?;
+        }
+        Ok(())
+    }
+}
+
+struct Row {
+    cells: Vec<Rational64>,
+    coords: (Rational64, Rational64),
+}
+
+impl Display for Row {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for cell in self.cells.iter() {
+            write!(f, "{cell:>5},")?;
+        }
+        write!(f, " | ({:>5},{:>5})", self.coords.0, self.coords.1)
+    }
+}
+
+fn into_row<'a>(column_labels: &[&'a str], inst: Instruction) -> Row {
+    let Instruction {
+        destination,
+        operation,
+    } = inst;
+
+    let mut cells = vec![Rational64::ZERO; column_labels.len()];
+    let col_dest = column_index(column_labels, destination).unwrap();
+
+    let coords = match operation {
+        Operation::AbsoluteLocation((x, y)) => {
+            // e.g. "A is at 3,4" -> A = (3,4)
+            cells[col_dest] = Rational64::ONE;
+            (Rational64::new(x, 1), Rational64::new(y, 1))
+        }
+        Operation::RelativeLocation {
+            delta: (xd, yd),
+            from,
+        } => {
+            // e.g. "B is +2,-3 from A" -> -A + B = (2,-3)
+            let col_from = column_index(column_labels, from).unwrap();
+            cells[col_dest] = Rational64::new(-1, 1);
+            cells[col_from] = Rational64::ONE;
+            (Rational64::new(xd, 1), Rational64::new(yd, 1))
+        }
+        Operation::EquidistantBetween { a, b } => {
+            // e.g. "C is between A and B" -> -A/2 + -B/2 + C = (0,0)
+            let col_a = column_index(column_labels, a).unwrap();
+            let col_b = column_index(column_labels, b).unwrap();
+            cells[col_a] = Rational64::new(-1, 2);
+            cells[col_b] = Rational64::new(-1, 2);
+            cells[col_dest] = Rational64::ONE;
+            (Rational64::ZERO, Rational64::ZERO)
+        }
+    };
+
+    Row { cells, coords }
+}
+
+fn column_index<'a>(column_labels: &[&'a str], label: &'a str) -> Option<usize> {
+    column_labels.binary_search(&label).ok()
+}
+
+fn into_linear_equations<'a>(instructions: Instructions<'a>) -> LinearEquations<'a> {
+    let column_labels: Vec<&'a str> = instructions
+        .iter()
+        .flat_map(|(label, ops)| {
+            let mut labels = Vec::from([*label]);
+
+            for op in ops {
+                match op {
+                    Operation::AbsoluteLocation(_) => {}
+                    Operation::RelativeLocation { from, .. } => labels.push(*from),
+                    Operation::EquidistantBetween { a, b } => {
+                        labels.push(*a);
+                        labels.push(*b);
+                    }
+                }
+            }
+
+            labels
+        })
+        // intermediate collection for de-duplication
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    let rows = instructions
+        .into_iter()
+        .flat_map(|(destination, ops)| {
+            ops.into_iter().map(|operation| {
+                into_row(
+                    &column_labels,
+                    Instruction {
+                        destination,
+                        operation,
+                    },
+                )
+            })
+        })
+        .collect();
+
+    LinearEquations {
+        column_labels,
+        rows,
+    }
 }
 
 fn get_coords_recurse<'a>(instructions: &Instructions<'a>, point: &'a str) -> Option<(i64, i64)> {
