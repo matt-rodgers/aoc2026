@@ -124,14 +124,18 @@ impl SubGrids {
     }
 }
 
-fn heuristic_pt2(heuristics: &[BTreeMap<(usize, usize), usize>], pos: &[(usize, usize)]) -> usize {
-    heuristics
+fn heuristic_pt2(
+    heuristics: &[BTreeMap<(usize, usize), usize>],
+    pos: &[(usize, usize)],
+) -> Vec<usize> {
+    let mut v: Vec<usize> = heuristics
         .iter()
         .zip(pos.iter())
         .map(|(h, p)| h.get(p).expect("position is in map"))
         .copied()
-        .max()
-        .expect("at least one subgrid")
+        .collect();
+    v.sort_unstable();
+    v
 }
 
 struct SubGrid {
@@ -259,13 +263,7 @@ struct PositionCtx {
     /// Cost to get here
     cost: usize,
     /// Heuristic for distance to the goal
-    heuristic: usize,
-}
-
-impl PositionCtx {
-    fn rank(&self) -> usize {
-        self.cost + self.heuristic
-    }
+    heuristic: Vec<usize>,
 }
 
 impl PartialOrd for PositionCtx {
@@ -276,7 +274,32 @@ impl PartialOrd for PositionCtx {
 
 impl Ord for PositionCtx {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.rank().cmp(&other.rank())
+        let mut distances_from_goal_by_furthest = self
+            .heuristic
+            .iter()
+            .copied()
+            .zip(other.heuristic.iter().copied())
+            .rev();
+
+        let (hs, ho) = distances_from_goal_by_furthest
+            .next()
+            .expect("always at least one distance");
+
+        // compare by cost + distance of furthest robot from goal first
+        match (self.cost + hs).cmp(&(other.cost + ho)) {
+            std::cmp::Ordering::Equal => {}
+            ord => return ord,
+        }
+
+        // In a tiebreak, keep comparing by next furthest distance until we run out of distances
+        while let Some((hs, ho)) = distances_from_goal_by_furthest.next() {
+            match hs.cmp(&ho) {
+                std::cmp::Ordering::Equal => {}
+                ord => return ord,
+            }
+        }
+
+        std::cmp::Ordering::Equal
     }
 }
 
