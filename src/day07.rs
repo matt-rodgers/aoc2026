@@ -22,7 +22,10 @@ impl Aoc for Day07 {
 
 type Instructions<'a> = BTreeMap<&'a str, Vec<Operation<'a>>>;
 
-fn run_on_input(input: &str, pt2_target: Option<&str>) -> ((i64, i64), (Rational64, Rational64)) {
+fn run_on_input(
+    input: &str,
+    pt2_target: Option<&str>,
+) -> ((Rational64, Rational64), (Rational64, Rational64)) {
     let mut instructions = Instructions::new();
     for line in input.trim().lines() {
         let Instruction {
@@ -33,8 +36,6 @@ fn run_on_input(input: &str, pt2_target: Option<&str>) -> ((i64, i64), (Rational
         // note we can have duplicate instructions for any given node
         instructions.entry(destination).or_default().push(operation);
     }
-
-    let pt1 = get_coords_recurse(&instructions, "SHOVEL").expect("there is a pt1 solution");
 
     // TODO: pt2 needs a big matrix and gaussian elimination
     //
@@ -119,6 +120,9 @@ fn run_on_input(input: &str, pt2_target: Option<&str>) -> ((i64, i64), (Rational
 
     linear_equations.make_row_echelon_form();
     linear_equations.eliminate_above_diagonal();
+    let pt1 = linear_equations
+        .get_label("SHOVEL")
+        .expect("pt1 has a solution");
     let pt2 = match pt2_target {
         Some(target) => linear_equations
             .get_label(target)
@@ -371,7 +375,7 @@ impl std::ops::MulAssign<Rational64> for Row {
     }
 }
 
-fn into_row<'a>(column_labels: &[&'a str], inst: Instruction) -> Row {
+fn into_row(column_labels: &[&str], inst: Instruction) -> Row {
     let Instruction {
         destination,
         operation,
@@ -392,8 +396,8 @@ fn into_row<'a>(column_labels: &[&'a str], inst: Instruction) -> Row {
         } => {
             // e.g. "B is +2,-3 from A" -> -A + B = (2,-3)
             let col_from = column_index(column_labels, from).unwrap();
-            cells[col_dest] = Rational64::new(-1, 1);
-            cells[col_from] = Rational64::ONE;
+            cells[col_dest] = Rational64::ONE;
+            cells[col_from] = Rational64::new(-1, 1);
             (Rational64::new(xd, 1), Rational64::new(yd, 1))
         }
         Operation::EquidistantBetween { a, b } => {
@@ -459,36 +463,6 @@ fn into_linear_equations<'a>(instructions: Instructions<'a>) -> LinearEquations<
     }
 }
 
-fn get_coords_recurse<'a>(instructions: &Instructions<'a>, point: &'a str) -> Option<(i64, i64)> {
-    let ops = instructions.get(point)?;
-
-    for op in ops {
-        if let Some(coords) = apply_op_recurse(instructions, op) {
-            return Some(coords);
-        }
-    }
-
-    None
-}
-
-fn apply_op_recurse<'a>(instructions: &Instructions<'a>, op: &Operation) -> Option<(i64, i64)> {
-    match op {
-        Operation::AbsoluteLocation(coords) => Some(*coords),
-        Operation::RelativeLocation {
-            delta: (dx, dy),
-            from,
-        } => {
-            let (xf, yf) = get_coords_recurse(instructions, from)?;
-            Some((xf + dx, yf + dy))
-        }
-        Operation::EquidistantBetween { a, b } => {
-            let (xa, ya) = get_coords_recurse(instructions, a)?;
-            let (xb, yb) = get_coords_recurse(instructions, b)?;
-            Some(((xa + xb) / 2, (ya + yb) / 2))
-        }
-    }
-}
-
 #[derive(Debug)]
 struct Instruction<'a> {
     destination: &'a str,
@@ -547,6 +521,6 @@ mod tests {
     #[test]
     fn test_example() {
         let (pt1, _pt2) = run_on_input(EXAMPLE_INPUT, None);
-        assert_eq!((10185, 13797), pt1);
+        assert_eq!((Rational64::new(10185, 1), Rational64::new(13797, 1)), pt1);
     }
 }
