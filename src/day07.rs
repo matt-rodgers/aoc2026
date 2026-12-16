@@ -22,7 +22,7 @@ impl Aoc for Day07 {
 
 type Instructions<'a> = BTreeMap<&'a str, Vec<Operation<'a>>>;
 
-fn run_on_input(input: &str, _pt2_target: Option<&str>) -> ((i64, i64), (i64, i64)) {
+fn run_on_input(input: &str, pt2_target: Option<&str>) -> ((i64, i64), (Rational64, Rational64)) {
     let mut instructions = Instructions::new();
     for line in input.trim().lines() {
         let Instruction {
@@ -117,11 +117,16 @@ fn run_on_input(input: &str, _pt2_target: Option<&str>) -> ((i64, i64), (i64, i6
     // A = (10606,13707)
     let mut linear_equations = into_linear_equations(instructions);
 
-    println!("{linear_equations}");
     linear_equations.make_row_echelon_form();
-    println!("{linear_equations}");
+    linear_equations.eliminate_above_diagonal();
+    let pt2 = match pt2_target {
+        Some(target) => linear_equations
+            .get_label(target)
+            .expect("pt2 has a solution"),
+        None => (Rational64::ZERO, Rational64::ZERO),
+    };
 
-    (pt1, (0, 0))
+    (pt1, pt2)
 }
 
 struct LinearEquations<'a> {
@@ -135,11 +140,68 @@ impl<'a> LinearEquations<'a> {
         let mut row_idx = 0;
         let mut col_idx = 0;
 
-        while row_idx < self.rows.len() && col_idx < self.rows[0].cells.len() {
+        while row_idx < self.rows.len() {
             col_idx = self.swap_next_row(row_idx, col_idx);
+            if col_idx == self.rows[0].cells.len() {
+                // We have no more nonzero rows
+                break;
+            }
+
             self.make_leading_one(row_idx, col_idx);
             self.eliminate_nonzero_below(row_idx, col_idx);
             row_idx += 1;
+        }
+    }
+
+    /// Once the matrix is in row-echelon form, eliminate any nonzero values above the diagonal
+    fn eliminate_above_diagonal(&mut self) {
+        let mut row_idx = self.rows.len() - 1;
+        while row_idx > 0 {
+            self.eliminate_above_row(row_idx);
+            row_idx -= 1;
+        }
+    }
+
+    /// Once the matrix has been converted to row-echelon AND any nonzero values above the diagonal
+    /// eliminated, this method may be called to get the value of a label. Can return None in case
+    /// the equations have no solution or many solutions for this label.
+    fn get_label(&self, label: &'a str) -> Option<(Rational64, Rational64)> {
+        let col_idx = self.column_labels.binary_search(&label).ok()?;
+
+        // Scan the column until we find a row containing a one in this position
+        for row in self.rows.iter() {
+            if row.cells[col_idx] == Rational64::ONE {
+                // There is only a unique solution if all other values in this row are zeros
+                if row.cells[..col_idx]
+                    .iter()
+                    .chain(row.cells[col_idx + 1..].iter())
+                    .all(|v| *v == Rational64::ZERO)
+                {
+                    return Some(row.coords);
+                }
+            }
+        }
+
+        None
+    }
+
+    /// Eliminate any nonzero values above this row, in the column containing this row's leading one
+    /// (if any)
+    fn eliminate_above_row(&mut self, row_idx: usize) {
+        if let Some(col_idx) = self.rows[row_idx]
+            .cells
+            .iter()
+            .position(|cell| *cell == Rational64::ONE)
+        {
+            let (rows_above, ref_row) = self.rows[..row_idx + 1].split_at_mut(row_idx);
+            let ref_row = &ref_row[0];
+
+            for row in rows_above.iter_mut() {
+                let col_val = row.cells[col_idx];
+                if col_val != Rational64::ZERO {
+                    *row -= &(ref_row.clone() * col_val);
+                }
+            }
         }
     }
 
@@ -147,7 +209,7 @@ impl<'a> LinearEquations<'a> {
     /// column after col_idx that contains a nonzero value at or below row_idx if needed). Returns
     /// the col_idx at which the nonzero value is.
     fn swap_next_row(&mut self, row_idx: usize, mut col_idx: usize) -> usize {
-        while col_idx < self.rows.len() {
+        while col_idx < self.rows[0].cells.len() {
             if let Some(ri) = self.rows[row_idx..]
                 .iter()
                 .map(|row| row.cells[col_idx])
